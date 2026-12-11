@@ -74,6 +74,8 @@ export ANIMETRACE_TOKEN="你的token"   # 可选
 | `animetraceToken` | `''` | AnimeTrace token（可用 `ANIMETRACE_TOKEN`） |
 | `enableAnimeTrace` | `true` | 关掉可省额度 |
 | `enableTraceMoe` | `true` | trace.moe 开关 |
+| `enableMoegirl` | `true` | 认出角色后是否附带萌娘百科简介（内容许可 CC BY-NC-SA 3.0 CN，会署名） |
+| `moegirlMaxChars` | `400` | 萌娘百科简介的最大字数 |
 | `maxImageBytes` | `8388608` | 图片大小上限 |
 | `cacheTtlHours` | `24` | 同一张图的结果缓存时长 |
 | `timeoutMs` | `60000` | 单次调用总超时 |

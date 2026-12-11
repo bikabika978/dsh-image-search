@@ -164,6 +164,72 @@
               }
             }
           }
+        },
+        "ai_overview_available": {
+          "type": "boolean",
+          "description": "Lens 是否提供 AI 概览（其正文需要额外一次请求，本插件不自动展开）。"
+        },
+        "name_candidates": {
+          "type": "array",
+          "description": "从 Lens 标题里投票得出的主体名候选。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "moegirl": {
+      "type": "object",
+      "description": "萌娘百科条目（认出角色后自动附带简介）。",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "thumbnail": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "disambiguation": {
+          "type": "boolean"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },

@@ -1,6 +1,6 @@
 {
   "name": "dsh-image-lens",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "以图搜图：反查二次元角色、番剧出处与图片来源页（Google Lens + AnimeTrace + trace.moe）",
   "license": "MIT",

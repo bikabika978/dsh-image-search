@@ -6,7 +6,7 @@
 
 > 给 AI 装一双会顺藤摸瓜的眼睛喵。
 
-一张图丢进去，它告诉你：**这是谁、出自哪部作品哪一集、原图从哪儿来**。
+一张图丢进去，它告诉你：**这是谁、出自哪部作品哪一集、原图从哪儿来**——认出角色后还会附一段萌娘百科简介喵。
 
 - 工具名：`image_search`
 - npm 包名：**`dsh-image-lens`**（`dsh-image-search` 已被其他插件占用）
@@ -87,8 +87,11 @@ image_search({ image: 'D:/素材/a.png' })
 | AnimeTrace | 二次元插画/头像 → 角色名 + 作品名 + 位置框 | 匿名有限，容易 429；注册免费 token 可放宽 | 可选 |
 | trace.moe | 番剧截图 → 番剧 + 集数 + 时间点 + AniList 页面 | 免费 100 次/天 | 不需要 |
 | AniList | 作品/角色出处页 | 免费 | 不需要 |
+| 萌娘百科 | 认出角色后补简介 + 缩略图 + 条目链接 | 免费（MediaWiki API） | 不需要 |
 
 Lens 的本地图片走两步：`POST /image` 拿 `image_id` → 再查 Lens。超过上传上限时先用 **sharp** 压（纯 Node，不用浏览器）。
+
+**Lens 结果会被"榨干"**：除了来源页，还会从 60 条匹配标题里**投票**出主体名（`name_candidates`）——当 `knowledge_graph` 为空时，这就是"疑似：XXX"的来源。萌娘百科条目内容按 **CC BY-NC-SA 3.0 CN** 使用，输出里会署名并链回原页。
 
 ## 工具参数
 
@@ -110,7 +113,7 @@ image_search({ image: 'a.png', engine: 'lens' })
 返回一个 JSON 对象，**未触发的引擎字段会直接省略**：
 
 ```
-{ ok, message, image_kind, image_sha256, guesses[], anime, lens, links[], engines[], notes[] }
+{ ok, message, image_kind, image_sha256, guesses[], anime, lens, moegirl, links[], engines[], notes[] }
 ```
 
 | 字段 | 说明 |
@@ -118,8 +121,9 @@ image_search({ image: 'a.png', engine: 'lens' })
 | `ok` / `message` | 是否得到可用结论；一句话结论。低置信时 `ok: false`，候选仍返回 |
 | `guesses[]` | 角色候选：`name`、`work`、`confidence`（high/low）、`box` 归一化位置框 |
 | `anime` | 番剧/作品：trace.moe 给 `episode`/`at`/`similarity`；AniList 给作品页 |
-| `lens` | 识别结论、图中文字、`visual_matches[]`/`exact_matches[]` 来源页 |
-| `links[]` | 汇总去重后的出处页（AniList + Lens 来源页） |
+| `lens` | 识别结论、图中文字、来源页；`name_candidates[]` 是从标题投票出的主体名，`ai_overview_available` 标记 Google AI 概览是否存在 |
+| `moegirl` | 萌娘百科条目：`title`/`summary`/`url`/`thumbnail`/`license`；消歧义页会给 `candidates[]` |
+| `links[]` | 汇总去重后的出处页（AniList + Lens 来源页 + 萌娘百科） |
 | `notes[]` | 额度、超时、降级、压缩说明——**失败原因都写在这里** |
 
 完整示例（命中 / 只有低置信候选）见 [docs/return-values.md](docs/return-values.md)；机器可读版是 [schema/output.json](./schema/output.json)。
@@ -137,11 +141,20 @@ setx SERPAPI_KEY "你的key"
 
 拿 Key 的网址、三种配置方式、确认生效和排错，见 [docs/configuration.md](docs/configuration.md)。
 
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `serpapiKey` | `''` | Google Lens Key（可用 `SERPAPI_KEY` 环境变量） |
+| `enableMoegirl` | `true` | 认出角色后是否附带萌娘百科简介 |
+| `moegirlMaxChars` | `400` | 萌娘百科简介的最大字数 |
+
+完整配置项（超时、压缩阈值、缓存等）见 [docs/configuration.md](docs/configuration.md#全部配置项)。
+
 ## 已知限制
 
 - **梗图、真人、实拍、冷门画师**：免费三件套基本无能为力，需要 Lens（或代理直连 SauceNAO/ascii2d）。
 - **AniList 只覆盖日本动画**：真人影视、游戏、国漫的出处页拿不到。
 - **AnimeTrace 有训练分布**：主流日系角色很准，画风不符时只会给低置信候选。
+- **萌娘百科内容许可是 CC BY-NC-SA 3.0 CN**：输出会署名并链回原页，请勿拿去做商业聚合。
 - **额度是硬上限**：trace.moe 100 次/天、SerpApi 250 次/月，用尽后等下一个周期或换 Key。
 - **不做本地识别**：所有引擎都在线，断网就只剩缓存。
 

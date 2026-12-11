@@ -1,8 +1,9 @@
 /**
  * dsh-image-search — 以图搜图。
  * 引擎：Google Lens（可选 Key）＋ AnimeTrace（二次元角色）＋ trace.moe（番剧出处）。
- * 出处页：AniList 作品/角色页 + Lens 返回的来源页。
+ * 出处页：AniList 作品/角色页 + Lens 返回的来源页 + 萌娘百科条目。
  */
+import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { createCache } from './lib/cache.js'
@@ -11,6 +12,8 @@ import { queryAnimeTrace } from './lib/animetrace.js'
 import { queryTraceMoe } from './lib/tracemoe.js'
 import { queryGoogleLens } from './lib/serpapi.js'
 import { lookupAnime, lookupCharacter } from './lib/anilist.js'
+import { lookupMoegirl } from './lib/moegirl.js'
+import { consensusFromTitles } from './lib/consensus.js'
 import { loadSchemastery } from './lib/config-schema.js'
 import { compressForUpload } from './lib/compress.js'
 
@@ -38,6 +41,8 @@ export const Config = z
       animetraceToken: z.string().default('').description('AnimeTrace 免费 token（可选）'),
       enableAnimeTrace: z.boolean().default(true).description('是否启用 AnimeTrace'),
       enableTraceMoe: z.boolean().default(true).description('是否启用 trace.moe'),
+      enableMoegirl: z.boolean().default(true).description('认出角色后是否附带萌娘百科简介'),
+      moegirlMaxChars: z.number().default(400).description('萌娘百科简介的最大字数'),
       maxImageBytes: z.number().default(8 * 1024 * 1024).description('图片大小上限（字节）'),
       serpapiUploadMaxBytes: z.number().default(500000).description('上传 Lens 前的压缩阈值（字节）'),
       compressMaxDimension: z.number().default(1600).description('压缩后最长边（像素）'),
@@ -161,6 +166,44 @@ export const OUTPUT_SCHEMA = {
             },
           },
         },
+        ai_overview_available: {
+          type: 'boolean',
+          description: 'Lens 是否提供 AI 概览（其正文需要额外一次请求，本插件不自动展开）。',
+        },
+        name_candidates: {
+          type: 'array',
+          description: '从 Lens 标题里投票得出的主体名候选。',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              name: { type: 'string' },
+              count: { type: 'integer' },
+              sources: { type: 'array', items: { type: 'string' } },
+            },
+          },
+        },
+      },
+    },
+    moegirl: {
+      type: 'object',
+      description: '萌娘百科条目（认出角色后自动附带简介）。',
+      additionalProperties: false,
+      properties: {
+        title: { type: 'string' },
+        url: { type: 'string' },
+        summary: { type: 'string' },
+        thumbnail: { type: 'string' },
+        license: { type: 'string' },
+        disambiguation: { type: 'boolean' },
+        candidates: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { title: { type: 'string' }, url: { type: 'string' } },
+          },
+        },
       },
     },
     links: {
@@ -201,6 +244,8 @@ function normalizeOptions(raw) {
     compressMaxDimension: Number.isFinite(c.compressMaxDimension) ? c.compressMaxDimension : 1600,
     timeoutMs: Number.isFinite(c.timeoutMs) ? c.timeoutMs : 60000,
     engineTimeoutMs: Number.isFinite(c.engineTimeoutMs) ? c.engineTimeoutMs : 12000,
+    enableMoegirl: c.enableMoegirl !== false,
+    moegirlMaxChars: Number.isFinite(c.moegirlMaxChars) ? c.moegirlMaxChars : 400,
     userAgent: typeof c.userAgent === 'string' && c.userAgent ? c.userAgent : DEFAULT_UA,
   }
 }
@@ -303,7 +348,8 @@ function createEngineRunner({ img, options, maxResults, signal, browser }) {
         maxResults,
         signal,
         userAgent: options.userAgent,
-        timeoutMs: options.engineTimeoutMs,
+        // Lens 是「上传 + 查询」两次请求，给比单引擎更宽的时间预算
+        timeoutMs: Math.max(options.engineTimeoutMs, 25000),
       })
       return { name, patch: { lens, compression } }
     }
@@ -439,16 +485,22 @@ async function enrichSources(value, { signal, options, maxResults }) {
     pushLink(links, `Lens 网页：${item.title || ''}`.trim(), item.link)
     if (links.length >= maxResults * 2) break
   }
+  if (value.moegirl?.url) {
+    pushLink(links, `萌娘百科：${value.moegirl.title || ''}`.trim(), value.moegirl.url)
+  }
   return links.slice(0, maxResults * 2)
 }
 
 function summarize(value) {
   const guesses = value.guesses || []
   const high = guesses.find((g) => g.confidence === 'high')
+  const consensus = value.lens?.name_candidates?.[0]
   const parts = []
   if (value.lens?.knowledge_title) parts.push(`Google Lens 识别为 ${value.lens.knowledge_title}`)
   if (high) parts.push(`可能是 ${high.name}${high.work ? `（${high.work}）` : ''}`)
-  else if (!value.lens?.knowledge_title && guesses.length) {
+  else if (!value.lens?.knowledge_title && consensus && consensus.count >= 3) {
+    parts.push(`疑似 ${consensus.name}（${consensus.count} 条标题提及）`)
+  } else if (!value.lens?.knowledge_title && guesses.length) {
     parts.push(`未识别出明确角色，仅有低置信候选（如 ${guesses[0].name}）`)
   }
   if (value.anime?.title) {
@@ -465,6 +517,7 @@ function summarize(value) {
     else if (visual) parts.push(`Google Lens 找到 ${visual} 条相似图/来源页（未给出明确命名）`)
     else if (organic) parts.push(`Google Lens 找到 ${organic} 条相关网页`)
   }
+  if (value.moegirl?.summary) parts.push(`萌娘百科有词条「${value.moegirl.title}」`)
   if (!parts.length) return '未能识别：可换更清晰的整图重试，或改用关键词检索。'
   return parts.join('；')
 }
@@ -495,6 +548,18 @@ function render(args, value) {
     const sim = Number.isFinite(value.anime.similarity) ? `（相似度 ${value.anime.similarity}）` : ''
     lines.push(`${animeLabel(value)}：${value.anime.title}${ep}${at}${sim}`)
   }
+  if (value.lens?.name_candidates?.length && !value.lens?.knowledge_title) {
+    lines.push('Lens 命名候选：')
+    for (const c of value.lens.name_candidates.slice(0, 3)) lines.push(`- ${c.name}（${c.count} 条提及）`)
+  }
+  if (value.moegirl?.summary) {
+    lines.push(`萌娘百科：${value.moegirl.title}`)
+    lines.push(value.moegirl.summary)
+    lines.push(`${value.moegirl.url}（来源：萌娘百科 ${value.moegirl.license}）`)
+  } else if (value.moegirl?.disambiguation) {
+    lines.push(`萌娘百科「${value.moegirl.title}」是消歧义页：`)
+    for (const c of (value.moegirl.candidates || []).slice(0, 5)) lines.push(`- ${c.title}：${c.url}`)
+  }
   if (value.links?.length) {
     lines.push('出处页：')
     for (const l of value.links.slice(0, 10)) lines.push(`- ${l.label}：${l.url}`)
@@ -506,6 +571,11 @@ function render(args, value) {
 export function apply(ctx, config) {
   const options = normalizeOptions(config)
   const cache = createCache({ ttlHours: options.cacheTtlHours })
+  // 萌娘百科条目内容很稳定，缓存 7 天，单独一个目录避免和结果缓存混在一起
+  const moegirlCache = createCache({
+    ttlHours: 24 * 7,
+    dir: path.join(os.tmpdir(), 'dsh-image-search-moegirl'),
+  })
   void cache.prune()
 
   let browser
@@ -554,7 +624,8 @@ export function apply(ctx, config) {
 
         const lensKey = options.serpapiKey ? 'lens' : 'nolens'
         // v3：输出结构变化（移除兜底字段）时递增，避免旧缓存掩盖新逻辑
-        const cacheKey = `v3|${img.sha256.slice(0, 32)}|${intent}|${engine}|${lensKey}`
+        // v4：新增萌娘百科与 Lens 命名候选
+        const cacheKey = `v4|${img.sha256.slice(0, 32)}|${intent}|${engine}|${lensKey}`
         const cached = await cache.get(cacheKey)
         if (cached) return { ...cached, cached: true }
 
@@ -616,6 +687,29 @@ export function apply(ctx, config) {
             const secondWave = [needLens ? 'lens' : undefined, needLocal ? 'local' : undefined].filter(Boolean)
             const rest = await runWave(secondWave)
             mergeAll(rest)
+          }
+        }
+
+        // Lens 结果榨取：标题共识投票（knowledge_graph 常为空时的兜底命名）
+        if (value.lens) {
+          const items = [...(value.lens.visual_matches || []), ...(value.lens.organic || [])]
+          value.lens.name_candidates = consensusFromTitles(items, { minCount: 3, limit: 3 })
+        }
+
+        // 萌娘百科：认出角色后补一句"她是谁"
+        const highGuess = (value.guesses || []).find((g) => g.confidence === 'high')
+        const subject = highGuess?.name || value.lens?.knowledge_title || value.lens?.name_candidates?.[0]?.name
+        if (options.enableMoegirl && subject) {
+          const work = highGuess?.work || value.anime?.title
+          const wiki = await lookupMoegirl(subject, {
+            work,
+            signal,
+            cache: moegirlCache,
+            maxChars: options.moegirlMaxChars,
+          }).catch(() => undefined)
+          if (wiki) {
+            value.moegirl = wiki
+            if (wiki.disambiguation) value.notes.push(`萌娘百科「${wiki.title}」是消歧义页`)
           }
         }
 

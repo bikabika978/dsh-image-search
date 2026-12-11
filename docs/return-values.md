@@ -92,7 +92,8 @@
 | `image_kind` / `image_sha256` | string | 输入是 `path` 还是 `url`；内容哈希（缓存键，仅取前 16 位） |
 | `guesses[]` | array | 角色候选：`name` 角色名、`work` 作品名、`confidence` `high`/`low`、`engine`、`box` 归一化位置框 |
 | `anime` | object | 番剧/作品：trace.moe 会给 `episode`/`at`/`similarity`；只有 AniList 解析时是作品页 |
-| `lens` | object | `knowledge_title`/`knowledge_description` 识别结论、`text` 图中文字、`visual_matches[]`/`exact_matches[]` 来源页、`organic[]` 相关网页 |
+| `lens` | object | `knowledge_title`/`knowledge_description` 识别结论、`text` 图中文字、`visual_matches[]`/`exact_matches[]` 来源页、`organic[]` 相关网页、`name_candidates[]` 标题投票出的主体名、`ai_overview_available` 是否存在 Google AI 概览 |
+| `moegirl` | object | 萌娘百科条目：`title`/`summary`/`url`/`thumbnail`/`license`；消歧义时 `disambiguation: true` 并给 `candidates[]` |
 | `links[]` | array | 汇总后的出处页（AniList + Lens 的来源页，已去重） |
 | `engines` | array | 本次实际跑过的引擎（按固定顺序，与完成先后无关） |
 | `notes[]` | array | 额度、超时、降级、压缩等说明——**失败原因都写在这里**，不会编造结论 |

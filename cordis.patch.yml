@@ -19,6 +19,8 @@
         # 三个免费引擎开关
         enableAnimeTrace: true
         enableTraceMoe: true
+        # 认出角色后是否附带萌娘百科简介（内容许可 CC BY-NC-SA 3.0 CN，会署名并链回原页）
+        enableMoegirl: true
         # 图片大小上限（字节）、缓存时长（小时）
         maxImageBytes: 8388608
         cacheTtlHours: 24
